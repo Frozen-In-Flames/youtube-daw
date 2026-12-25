@@ -1195,6 +1195,17 @@
       addClipToLane(DEFAULT_LIBRARY[5], 'chords'); // Lofi Groove in Dm
 
       renderLibrary();
+
+      // Fallback: if the IFrame API finished loading before the ready
+      // callback was defined, pick it up by polling for YT.Player.
+      const readyPoll = setInterval(() => {
+        if (state.ytReady) { clearInterval(readyPoll); return; }
+        if (window.YT && typeof window.YT.Player === 'function') {
+          clearInterval(readyPoll);
+          window.onYouTubeIframeAPIReady();
+        }
+      }, 250);
+      setTimeout(() => clearInterval(readyPoll), 60000);
     }
 
     window.addEventListener('DOMContentLoaded', init);
