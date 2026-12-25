@@ -1,0 +1,1203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YOUTUBE-DAW — Hidden Audio Loop Workstation</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            studio: {
+              bg: '#0D0E12',
+              panel: '#161821',
+              elevated: '#1C1F2B',
+              border: '#232734',
+              muted: '#7B8296',
+            },
+            accent: {
+              drums: '#E63946',
+              bass: '#38BDF8',
+              chords: '#6A0DAD',
+              melody: '#F59E0B',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background-color: #0D0E12;
+      color: #F1F3F9;
+      font-family: 'Inter', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+
+    /* Subtle custom scrollbars for studio panels */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0D0E12;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #2B3040;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3D445A;
+    }
+
+    /* Custom studio range sliders */
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 9999px;
+      background: #232734;
+      outline: none;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #F1F3F9;
+      cursor: pointer;
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+    }
+
+    /* Waveform bar animation when playing */
+    @keyframes wavePulse {
+      0%, 100% { transform: scaleY(0.28); opacity: 0.65; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+    .wave-bar {
+      transform-origin: bottom center;
+      transform: scaleY(0.32);
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .is-playing .wave-bar {
+      animation: wavePulse var(--dur, 0.65s) ease-in-out infinite;
+      animation-delay: var(--delay, 0s);
+    }
+
+    /* Hidden YouTube Audio Engine Container:
+       Active in DOM so audio plays reliably, completely hidden from user view */
+    #yt-audio-engine {
+      position: fixed;
+      width: 1px;
+      height: 1px;
+      left: -9999px;
+      top: -9999px;
+      opacity: 0.001;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: -1;
+    }
+
+    /* Drag-over lane highlight */
+    .lane-dropzone.drag-over {
+      background-color: rgba(255, 255, 255, 0.04);
+      box-shadow: inset 0 0 0 2px var(--lane-color, #38BDF8);
+    }
+
+    /* Glowing active clip state */
+    .clip-card.is-playing {
+      box-shadow: 0 0 20px -4px var(--clip-glow, rgba(230, 57, 70, 0.55)),
+                  inset 0 0 0 1px var(--clip-color, #E63946);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-studio-bg text-slate-100 select-none">
+
+  <!-- =========================================================
+       TOP MASTER TRANSPORT BAR
+       ========================================================= -->
+  <header class="sticky top-0 z-30 bg-studio-panel/95 backdrop-blur border-b border-studio-border px-3 sm:px-5 py-2.5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-[#E63946] via-[#6A0DAD] to-[#38BDF8] flex items-center justify-center shadow-lg">
+          <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white leading-none">YOUTUBE-DAW</h1>
+            <span class="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase tracking-wider rounded bg-studio-elevated border border-studio-border text-[#38BDF8]">
+              Audio Engine
+            </span>
+          </div>
+          <p class="text-[11px] text-studio-muted hidden md:block">Drag embeddable YouTube loops onto lanes — zero clutter, pure sound</p>
+        </div>
+      </div>
+
+      <!-- Master Transport Controls -->
+      <div class="flex items-center gap-2">
+        <button id="btn-master-play" class="px-3.5 py-2 rounded-lg bg-[#E63946] hover:bg-[#f04754] active:scale-95 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-[#E63946]/25 transition">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          <span>PLAY ALL</span>
+        </button>
+        <button id="btn-master-stop" class="px-3 py-2 rounded-lg bg-studio-elevated hover:bg-[#262B3A] border border-studio-border active:scale-95 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h12v12H6z"/></svg>
+          <span>STOP</span>
+        </button>
+      </div>
+
+      <!-- Metronome & Master Volume -->
+      <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+        <!-- Metronome -->
+        <div class="flex items-center gap-2 bg-studio-bg border border-studio-border rounded-lg px-2.5 py-1.5">
+          <button id="btn-metronome" class="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-studio-elevated text-slate-300 border border-studio-border hover:border-[#F59E0B] transition flex items-center gap-1.5" title="Toggle Web Audio Metronome">
+            <span id="metro-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+            CLICK
+          </button>
+          <input id="bpm-slider" type="range" min="60" max="180" value="120" class="studio-slider w-16 sm:w-20" />
+          <span class="text-xs font-mono font-semibold text-white w-14 text-right"><span id="bpm-display">120</span> BPM</span>
+        </div>
+
+        <!-- Master Volume -->
+        <div class="hidden sm:flex items-center gap-2 bg-studio-bg border border-studio-border rounded-lg px-2.5 py-1.5">
+          <svg class="w-3.5 h-3.5 text-studio-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <input id="master-volume" type="range" min="0" max="100" value="85" class="studio-slider w-20" />
+          <span id="master-vol-display" class="text-[11px] font-mono text-slate-300 w-8 text-right">85%</span>
+        </div>
+
+        <!-- Project Actions -->
+        <div class="flex items-center gap-1.5">
+          <button id="btn-save" class="px-2.5 py-1.5 rounded-lg bg-studio-elevated hover:bg-[#262B3A] border border-studio-border text-[11px] font-semibold text-slate-200 transition" title="Save project to localStorage">Save</button>
+          <button id="btn-load" class="px-2.5 py-1.5 rounded-lg bg-studio-elevated hover:bg-[#262B3A] border border-studio-border text-[11px] font-semibold text-slate-200 transition" title="Load project from localStorage">Load</button>
+          <button id="btn-clear-grid" class="px-2.5 py-1.5 rounded-lg bg-studio-elevated hover:bg-red-950/60 border border-studio-border hover:border-[#E63946]/50 text-[11px] font-semibold text-slate-300 hover:text-[#E63946] transition" title="Clear all tracks">Clear</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       MAIN WORKSPACE (Sidebar + Multi-Track DAW Grid)
+       ========================================================= -->
+  <div class="flex-1 flex flex-col lg:flex-row min-h-0">
+
+    <!-- LEFT SIDEBAR: Embeddable YouTube Loop Library -->
+    <aside class="w-full lg:w-80 xl:w-[340px] bg-studio-panel border-b lg:border-b-0 lg:border-r border-studio-border flex flex-col shrink-0">
+      <div class="p-3 border-b border-studio-border space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">YouTube Loop Library</h2>
+          <span id="library-count" class="text-[11px] font-mono text-studio-muted">14 loops</span>
+        </div>
+
+        <!-- Search -->
+        <div class="relative">
+          <svg class="w-3.5 h-3.5 text-studio-muted absolute left-2.5 top-1/2 -translate-y-1/2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input id="lib-search" type="text" placeholder="Filter loops, channels, BPM..." class="w-full pl-8 pr-3 py-1.5 rounded-lg bg-studio-bg border border-studio-border focus:border-[#38BDF8] outline-none text-xs text-slate-100 placeholder-studio-muted transition" />
+        </div>
+
+        <!-- Category Tabs -->
+        <div class="flex items-center gap-1" id="category-tabs">
+          <button data-cat="all" class="cat-tab flex-1 py-1 rounded-md text-[11px] font-semibold bg-studio-elevated text-white border border-studio-border transition">All</button>
+          <button data-cat="drums" class="cat-tab flex-1 py-1 rounded-md text-[11px] font-semibold text-studio-muted hover:text-white border border-transparent transition">Drums</button>
+          <button data-cat="chords" class="cat-tab flex-1 py-1 rounded-md text-[11px] font-semibold text-studio-muted hover:text-white border border-transparent transition">Chords</button>
+          <button data-cat="bass" class="cat-tab flex-1 py-1 rounded-md text-[11px] font-semibold text-studio-muted hover:text-white border border-transparent transition">808/Bass</button>
+        </div>
+      </div>
+
+      <!-- Loop List -->
+      <div id="library-list" class="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-64 lg:max-h-none">
+        <!-- Populated by JS -->
+      </div>
+
+      <!-- Add Any YouTube Loop Form -->
+      <form id="add-loop-form" class="p-3 border-t border-studio-border bg-studio-bg/60 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300">+ Add Any YouTube Loop</span>
+        </div>
+        <input id="new-loop-url" type="text" required placeholder="Paste YouTube URL or 11-char ID" class="w-full px-2.5 py-1.5 rounded-lg bg-studio-panel border border-studio-border focus:border-[#F59E0B] outline-none text-xs text-slate-100 placeholder-studio-muted" />
+        <div class="flex gap-2">
+          <input id="new-loop-title" type="text" placeholder="Loop label (optional)" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-studio-panel border border-studio-border focus:border-[#F59E0B] outline-none text-xs text-slate-100 placeholder-studio-muted" />
+          <select id="new-loop-cat" class="px-2 py-1.5 rounded-lg bg-studio-panel border border-studio-border text-xs text-slate-200 outline-none">
+            <option value="drums">Drums</option>
+            <option value="bass">808/Bass</option>
+            <option value="chords">Chords</option>
+            <option value="melody">Melody/FX</option>
+          </select>
+        </div>
+        <button type="submit" class="w-full py-1.5 rounded-lg bg-studio-elevated hover:bg-[#2A2F42] border border-studio-border text-xs font-semibold text-[#F59E0B] transition">
+          Add to Draggable Library
+        </button>
+      </form>
+    </aside>
+
+    <!-- CENTER WORKSPACE: Multi-Track Drag-and-Drop DAW Grid -->
+    <main class="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 bg-studio-bg">
+      <!-- Subtle Timeline Header -->
+      <div class="flex items-center justify-between px-1">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Arrangement Lanes</span>
+          <span class="text-[11px] text-studio-muted hidden sm:inline">• Drag loops from the sidebar or move boxes between lanes</span>
+        </div>
+        <span class="text-[11px] font-mono text-studio-muted">4 Stereo Buses</span>
+      </div>
+
+      <!-- Track Lanes Container -->
+      <div id="tracks-container" class="space-y-3">
+        <!-- Populated by JS -->
+      </div>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       BOTTOM STATUS BAR
+       ========================================================= -->
+  <footer class="sticky bottom-0 z-20 bg-studio-panel border-t border-studio-border px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-1.5">
+        <span id="engine-status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="engine-status-text" class="font-mono text-slate-300">Loading YouTube Engine...</span>
+      </div>
+      <span class="text-studio-border">|</span>
+      <span class="font-mono text-slate-300">Active Loops: <strong id="active-count" class="text-[#38BDF8]">0</strong></span>
+    </div>
+    <p class="text-studio-muted hidden sm:block">Click any box to play • Drag loops between lanes • Only creator-permitted embeds play.</p>
+  </footer>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-12 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Visually Hidden YouTube Audio Engine Container -->
+  <div id="yt-audio-engine" aria-hidden="true"></div>
+
+  <!-- YouTube IFrame Player API -->
+  <script src="https://www.youtube.com/iframe_api"></script>
+
+  <script>
+    /* =====================================================================
+       YOUTUBE-DAW CORE STATE & CONFIGURATION
+       ===================================================================== */
+    const STORAGE_KEY = 'youtube_daw_project_v1';
+
+    const LANES = [
+      { id: 'drums',  name: 'DRUMS',          color: '#E63946', glow: 'rgba(230, 57, 70, 0.50)' },
+      { id: 'bass',   name: '808 / BASS',     color: '#38BDF8', glow: 'rgba(56, 189, 248, 0.45)' },
+      { id: 'chords', name: 'CHORDS & KEYS',  color: '#6A0DAD', glow: 'rgba(106, 13, 173, 0.55)' },
+      { id: 'melody', name: 'MELODY & FX',    color: '#F59E0B', glow: 'rgba(245, 158, 11, 0.45)' },
+    ];
+
+    const DEFAULT_LIBRARY = [
+      // Drums
+      { title: 'Trap Drum Loop 120 BPM',    channel: 'The Hybrid Drummer',    videoId: 'Nl4VWe5qD_c', bpm: 120, category: 'drums' },
+      { title: 'Trap Drum Loop Alt 120 BPM',channel: 'The Hybrid Drummer',    videoId: '_bMV2jmg26w', bpm: 120, category: 'drums' },
+      { title: 'Modern Trap Drum Track',    channel: 'Hip Hop Drum Loops',    videoId: 'gRWTA_CJb2M', bpm: 120, category: 'drums' },
+      { title: 'Free Profit Trap Loop #78', channel: 'niivap beats',          videoId: '2Q53gvB7tec', bpm: 120, category: 'drums' },
+      { title: '10-Min Trap Drum Loop',     channel: 'DRUMSTATION',           videoId: '6rT_UTjbVlI', bpm: 120, category: 'drums' },
+      // Chords / Guitar / Piano
+      { title: 'Lofi Groove in Dm',         channel: 'Guitare Improvisation', videoId: 'KMXegmbO5Fo', bpm: 90,  category: 'chords' },
+      { title: 'Lo-Fi Guitar Loop Pack',    channel: 'Mystic Alankar',        videoId: 'CT-N81_eNZE', bpm: 85,  category: 'chords' },
+      { title: '10 Chill Guitar Progressions', channel: 'Ry Jones',           videoId: 'F9kfRfPCRqk', bpm: 80,  category: 'chords' },
+      { title: 'Free Piano & Guitar Loops', channel: 'CJ Vegas',              videoId: 'MySu0XTm1DY', bpm: 120, category: 'chords' },
+      { title: 'Lofi & Chill Guitar Pack',  channel: 'AzM Music',             videoId: 'lCztuaHiaZw', bpm: 90,  category: 'chords' },
+      // 808 / Bass
+      { title: 'Free 808 Bass Samples',     channel: 'BVKER',                 videoId: 'pn_QdsVaeyM', bpm: 120, category: 'bass' },
+      { title: '15 Trap 808 Bass Sounds',   channel: 'Ihaksi',                videoId: '0KJMs-hsB1E', bpm: 120, category: 'bass' },
+      { title: 'Hip Hop 808 Bass 90 BPM',   channel: 'Hip Hop Samples',       videoId: 'R6z1aqVawoA', bpm: 90,  category: 'bass' },
+      { title: 'Trap & Hip Hop 808 Pack',   channel: 'AngelicVibes',          videoId: '08tdOHT_vJA', bpm: 120, category: 'bass' },
+    ];
+
+    const state = {
+      ytReady: false,
+      masterVolume: 85,
+      bpm: 120,
+      metronomeOn: false,
+      activeCategory: 'all',
+      searchQuery: '',
+      library: [...DEFAULT_LIBRARY],
+      laneControls: {
+        drums:  { muted: false, solo: false, volume: 90 },
+        bass:   { muted: false, solo: false, volume: 85 },
+        chords: { muted: false, solo: false, volume: 75 },
+        melody: { muted: false, solo: false, volume: 80 },
+      },
+      clips: [],
+      players: {},       // clipId -> YT.Player
+      loopTimers: {},    // clipId -> intervalId for start/end looping
+      auditionPlayer: null,
+      auditionId: null,
+    };
+
+    let clipCounter = 1;
+    let draggedPayload = null; // { source: 'library' | 'clip', data: ... }
+
+    /* =====================================================================
+       UTILITIES & TOASTS
+       ===================================================================== */
+    function getLaneMeta(laneId) {
+      return LANES.find(l => l.id === laneId) || LANES[0];
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const borderMap = {
+        info: 'border-[#38BDF8]/50 text-slate-100',
+        success: 'border-emerald-500/50 text-emerald-200',
+        warn: 'border-[#F59E0B]/60 text-amber-200',
+        error: 'border-[#E63946]/60 text-red-200',
+      };
+      el.className = `pointer-events-auto px-3 py-2 rounded-lg bg-studio-elevated border ${borderMap[type] || borderMap.info} shadow-xl text-xs font-medium backdrop-blur`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 2600);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+
+    function extractVideoId(input) {
+      const trimmed = (input || '').trim();
+      if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+      const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
+      return match ? match[1] : null;
+    }
+
+    /* =====================================================================
+       YOUTUBE IFRAME API CALLBACK
+       ===================================================================== */
+    window.onYouTubeIframeAPIReady = function () {
+      state.ytReady = true;
+      const dot = document.getElementById('engine-status-dot');
+      const text = document.getElementById('engine-status-text');
+      dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]';
+      text.textContent = 'Engine Ready';
+
+      // Create hidden players for any starter clips already placed
+      state.clips.forEach(clip => ensurePlayer(clip));
+    };
+
+    function calculateEffectiveVolume(clip) {
+      const anySolo = Object.values(state.laneControls).some(l => l.solo);
+      const lane = state.laneControls[clip.laneId];
+      if (!lane) return 0;
+      if (anySolo && !lane.solo) return 0;
+      if (lane.muted) return 0;
+      return Math.round((state.masterVolume / 100) * (lane.volume / 100) * (clip.volume));
+    }
+
+    function syncAllVolumes() {
+      state.clips.forEach(clip => {
+        const player = state.players[clip.id];
+        if (player && typeof player.setVolume === 'function') {
+          try {
+            player.setVolume(calculateEffectiveVolume(clip));
+          } catch (e) {}
+        }
+      });
+    }
+
+    function ensurePlayer(clip, autoPlay = false) {
+      if (!state.ytReady || state.players[clip.id]) return;
+      const engine = document.getElementById('yt-audio-engine');
+      const holder = document.createElement('div');
+      holder.id = `yt-player-${clip.id}`;
+      engine.appendChild(holder);
+
+      state.players[clip.id] = new YT.Player(holder.id, {
+        width: '1',
+        height: '1',
+        videoId: clip.videoId,
+        playerVars: {
+          autoplay: autoPlay ? 1 : 0,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          modestbranding: 1,
+          playsinline: 1,
+          rel: 0,
+          start: Math.max(0, Number(clip.startSec) || 0),
+        },
+        events: {
+          onReady: (ev) => {
+            try {
+              ev.target.setVolume(calculateEffectiveVolume(clip));
+              ev.target.setPlaybackRate(Number(clip.speed) || 1);
+              if (autoPlay && !clip.embedDisabled) {
+                ev.target.seekTo(Math.max(0, Number(clip.startSec) || 0), true);
+                ev.target.playVideo();
+              }
+            } catch (e) {}
+          },
+          onStateChange: (ev) => {
+            if (ev.data === YT.PlayerState.PLAYING) {
+              clip.playing = true;
+              startLoopMonitor(clip);
+            } else if (ev.data === YT.PlayerState.PAUSED) {
+              clip.playing = false;
+              stopLoopMonitor(clip.id);
+            } else if (ev.data === YT.PlayerState.ENDED) {
+              if (clip.loop && !clip.embedDisabled) {
+                ev.target.seekTo(Math.max(0, Number(clip.startSec) || 0), true);
+                ev.target.playVideo();
+              } else {
+                clip.playing = false;
+                stopLoopMonitor(clip.id);
+              }
+            }
+            updateClipVisualState(clip);
+            updateActiveCount();
+          },
+          onError: (ev) => {
+            // 101 & 150 = creator disabled embedding
+            if (ev.data === 101 || ev.data === 150) {
+              clip.embedDisabled = true;
+              clip.playing = false;
+              stopLoopMonitor(clip.id);
+              showToast(`"${clip.title}" has embedding disabled by creator.`, 'warn');
+              renderTracks();
+              updateActiveCount();
+            }
+          }
+        }
+      });
+    }
+
+    function startLoopMonitor(clip) {
+      stopLoopMonitor(clip.id);
+      state.loopTimers[clip.id] = setInterval(() => {
+        const player = state.players[clip.id];
+        if (!player || typeof player.getCurrentTime !== 'function' || !clip.playing) return;
+        const end = Number(clip.endSec);
+        const start = Math.max(0, Number(clip.startSec) || 0);
+        if (end > start && player.getCurrentTime() >= end) {
+          if (clip.loop) {
+            player.seekTo(start, true);
+          } else {
+            player.pauseVideo();
+          }
+        }
+      }, 200);
+    }
+
+    function stopLoopMonitor(clipId) {
+      if (state.loopTimers[clipId]) {
+        clearInterval(state.loopTimers[clipId]);
+        delete state.loopTimers[clipId];
+      }
+    }
+
+    function toggleClipPlay(clipId) {
+      const clip = state.clips.find(c => c.id === clipId);
+      if (!clip) return;
+      if (clip.embedDisabled) {
+        showToast('Embed disabled by creator — cannot play inside DAW.', 'warn');
+        return;
+      }
+      if (!state.ytReady) {
+        showToast('YouTube Audio Engine is still loading...', 'info');
+        return;
+      }
+      const player = state.players[clip.id];
+      if (!player) {
+        ensurePlayer(clip, true);
+        return;
+      }
+      try {
+        if (clip.playing) {
+          player.pauseVideo();
+        } else {
+          player.setVolume(calculateEffectiveVolume(clip));
+          player.setPlaybackRate(Number(clip.speed) || 1);
+          const start = Math.max(0, Number(clip.startSec) || 0);
+          const end = Number(clip.endSec) || 0;
+          if (end > start && player.getCurrentTime() >= end) {
+            player.seekTo(start, true);
+          }
+          player.playVideo();
+        }
+      } catch (e) {}
+    }
+
+    function masterPlayAll() {
+      if (!state.ytReady) {
+        showToast('YouTube Audio Engine is still loading...', 'info');
+        return;
+      }
+      let triggered = 0;
+      state.clips.forEach(clip => {
+        if (clip.embedDisabled) return;
+        triggered++;
+        if (!state.players[clip.id]) {
+          ensurePlayer(clip, true);
+        } else {
+          try {
+            const p = state.players[clip.id];
+            p.setVolume(calculateEffectiveVolume(clip));
+            p.setPlaybackRate(Number(clip.speed) || 1);
+            p.playVideo();
+          } catch (e) {}
+        }
+      });
+      if (triggered === 0) showToast('Drag a loop onto a lane first.', 'info');
+    }
+
+    function masterStopAll() {
+      state.clips.forEach(clip => {
+        const p = state.players[clip.id];
+        if (p && typeof p.pauseVideo === 'function') {
+          try { p.pauseVideo(); } catch (e) {}
+        }
+        clip.playing = false;
+        stopLoopMonitor(clip.id);
+        updateClipVisualState(clip);
+      });
+      updateActiveCount();
+    }
+
+    /* Audition preview from Sidebar Library */
+    function auditionLoop(videoId) {
+      if (!state.ytReady) {
+        showToast('YouTube Engine still loading...', 'info');
+        return;
+      }
+      if (state.auditionId === videoId && state.auditionPlayer) {
+        try { state.auditionPlayer.pauseVideo(); } catch (e) {}
+        state.auditionId = null;
+        renderLibrary();
+        return;
+      }
+      state.auditionId = videoId;
+      if (!state.auditionPlayer) {
+        const engine = document.getElementById('yt-audio-engine');
+        const div = document.createElement('div');
+        div.id = 'yt-audition-player';
+        engine.appendChild(div);
+        state.auditionPlayer = new YT.Player(div.id, {
+          width: '1',
+          height: '1',
+          videoId: videoId,
+          playerVars: { autoplay: 1, controls: 0, playsinline: 1 },
+          events: {
+            onReady: (ev) => {
+              ev.target.setVolume(Math.round(state.masterVolume * 0.8));
+              ev.target.playVideo();
+            },
+            onError: (ev) => {
+              if (ev.data === 101 || ev.data === 150) {
+                showToast('Preview blocked: creator disabled embedding.', 'warn');
+                state.auditionId = null;
+                renderLibrary();
+              }
+            }
+          }
+        });
+      } else {
+        try {
+          state.auditionPlayer.setVolume(Math.round(state.masterVolume * 0.8));
+          state.auditionPlayer.loadVideoById(videoId);
+        } catch (e) {}
+      }
+      renderLibrary();
+    }
+
+    /* =====================================================================
+       WEB AUDIO API METRONOME
+       ===================================================================== */
+    let audioCtx = null;
+    let metroTimer = null;
+    let metroStep = 0;
+
+    function playClickSound(accent = false) {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(accent ? 1200 : 880, audioCtx.currentTime);
+      gain.gain.setValueAtTime(accent ? 0.18 : 0.09, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.045);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.05);
+
+      // Visual pulse
+      const dot = document.getElementById('metro-dot');
+      if (dot) {
+        dot.className = `w-2 h-2 rounded-full ${accent ? 'bg-[#E63946]' : 'bg-[#F59E0B]'} scale-125`;
+        setTimeout(() => {
+          dot.className = `w-2 h-2 rounded-full ${state.metronomeOn ? 'bg-[#F59E0B]' : 'bg-slate-500'}`;
+        }, 70);
+      }
+    }
+
+    function restartMetronome() {
+      if (metroTimer) clearInterval(metroTimer);
+      if (!state.metronomeOn) return;
+      const ms = (60 / state.bpm) * 1000;
+      playClickSound(metroStep % 4 === 0);
+      metroStep++;
+      metroTimer = setInterval(() => {
+        playClickSound(metroStep % 4 === 0);
+        metroStep++;
+      }, ms);
+    }
+
+    function toggleMetronome() {
+      state.metronomeOn = !state.metronomeOn;
+      const btn = document.getElementById('btn-metronome');
+      if (state.metronomeOn) {
+        btn.classList.add('border-[#F59E0B]', 'text-[#F59E0B]');
+        metroStep = 0;
+        restartMetronome();
+      } else {
+        btn.classList.remove('border-[#F59E0B]', 'text-[#F59E0B]');
+        if (metroTimer) clearInterval(metroTimer);
+        document.getElementById('metro-dot').className = 'w-2 h-2 rounded-full bg-slate-500';
+      }
+    }
+
+    /* =====================================================================
+       CLIP CRUD & RENDERING
+       ===================================================================== */
+    function addClipToLane(item, laneId) {
+      const clip = {
+        id: `clip_${clipCounter++}`,
+        laneId: laneId,
+        title: item.title,
+        channel: item.channel || 'YouTube Creator',
+        videoId: item.videoId,
+        bpm: item.bpm || state.bpm,
+        startSec: 0,
+        endSec: 0,
+        loop: true,
+        speed: 1,
+        volume: 85,
+        playing: false,
+        embedDisabled: false,
+      };
+      state.clips.push(clip);
+      renderTracks();
+      if (state.ytReady) ensurePlayer(clip, false);
+      showToast(`Added "${clip.title}" to ${getLaneMeta(laneId).name}`, 'success');
+    }
+
+    function removeClip(clipId) {
+      stopLoopMonitor(clipId);
+      const p = state.players[clipId];
+      if (p && typeof p.destroy === 'function') {
+        try { p.destroy(); } catch (e) {}
+      }
+      delete state.players[clipId];
+      state.clips = state.clips.filter(c => c.id !== clipId);
+      renderTracks();
+      updateActiveCount();
+    }
+
+    function updateClipVisualState(clip) {
+      const el = document.querySelector(`[data-clip-id="${clip.id}"]`);
+      if (!el) return;
+      el.classList.toggle('is-playing', !!clip.playing);
+      const btn = el.querySelector('.clip-play-btn');
+      if (btn) {
+        btn.innerHTML = clip.playing
+          ? '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+          : '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+      }
+    }
+
+    function updateActiveCount() {
+      const count = state.clips.filter(c => c.playing).length;
+      document.getElementById('active-count').textContent = count;
+    }
+
+    function renderLibrary() {
+      const list = document.getElementById('library-list');
+      const query = state.searchQuery.toLowerCase();
+      const filtered = state.library.filter(item => {
+        const matchCat = state.activeCategory === 'all' || item.category === state.activeCategory;
+        const matchSearch = !query ||
+          item.title.toLowerCase().includes(query) ||
+          (item.channel || '').toLowerCase().includes(query) ||
+          String(item.bpm).includes(query);
+        return matchCat && matchSearch;
+      });
+
+      document.getElementById('library-count').textContent = `${filtered.length} loops`;
+
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="text-center py-8 text-xs text-studio-muted">No loops match your filter.</div>`;
+        return;
+      }
+
+      list.innerHTML = filtered.map((item, idx) => {
+        const lane = getLaneMeta(item.category);
+        const isAuditioning = state.auditionId === item.videoId;
+        return `
+          <div draggable="true" data-lib-idx="${state.library.indexOf(item)}"
+            class="lib-card group p-2.5 rounded-xl bg-studio-bg border border-studio-border hover:border-slate-600 cursor-grab active:cursor-grabbing transition flex items-center gap-2.5"
+            style="border-left: 3px solid ${lane.color};">
+            <button data-audition="${item.videoId}" class="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center transition ${isAuditioning ? 'bg-[#E63946] text-white' : 'bg-studio-elevated hover:bg-slate-700 text-slate-300'}" title="Audition loop">
+              ${isAuditioning
+                ? '<svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h12v12H6z"/></svg>'
+                : '<svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>'
+              }
+            </button>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-semibold text-slate-100 truncate">${escapeHtml(item.title)}</div>
+              <div class="flex items-center gap-1.5 mt-0.5 text-[10px] text-studio-muted">
+                <span class="truncate">${escapeHtml(item.channel)}</span>
+                <span class="px-1 rounded bg-studio-elevated font-mono text-slate-300 shrink-0">${item.bpm} BPM</span>
+              </div>
+            </div>
+            <button data-add-idx="${state.library.indexOf(item)}" class="w-7 h-7 rounded-lg shrink-0 bg-studio-elevated hover:bg-[#38BDF8] hover:text-slate-950 text-slate-300 flex items-center justify-center font-bold text-sm transition" title="Add to lane">
+              +
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      // Attach drag, audition, and quick-add listeners
+      list.querySelectorAll('.lib-card').forEach(card => {
+        card.addEventListener('dragstart', (e) => {
+          const idx = Number(card.dataset.libIdx);
+          draggedPayload = { source: 'library', data: state.library[idx] };
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('text/plain', JSON.stringify(draggedPayload));
+        });
+      });
+
+      list.querySelectorAll('[data-audition]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          auditionLoop(btn.dataset.audition);
+        });
+      });
+
+      list.querySelectorAll('[data-add-idx]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const item = state.library[Number(btn.dataset.addIdx)];
+          addClipToLane(item, item.category || 'drums');
+        });
+      });
+    }
+
+    function buildWaveformBars(color) {
+      const heights = [35, 70, 48, 92, 60, 82, 40, 96, 55, 75, 42, 68];
+      return heights.map((h, i) =>
+        `<span class="wave-bar w-1 rounded-full" style="height:${h}%; background:${color}; --dur:${0.45 + (i % 4) * 0.14}s; --delay:${i * 0.06}s;"></span>`
+      ).join('');
+    }
+
+    function renderTracks() {
+      const container = document.getElementById('tracks-container');
+      const anySolo = Object.values(state.laneControls).some(l => l.solo);
+
+      container.innerHTML = LANES.map(lane => {
+        const ctrl = state.laneControls[lane.id];
+        const laneClips = state.clips.filter(c => c.laneId === lane.id);
+        const isAudible = !ctrl.muted && (!anySolo || ctrl.solo);
+
+        return `
+          <section class="rounded-2xl bg-studio-panel border border-studio-border overflow-hidden flex flex-col md:flex-row">
+            <!-- Track Header -->
+            <div class="w-full md:w-52 shrink-0 p-3 bg-studio-elevated/60 border-b md:border-b-0 md:border-r border-studio-border flex flex-row md:flex-col items-center md:items-stretch justify-between gap-2.5"
+                 style="border-left: 4px solid ${lane.color};">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold tracking-wider text-white">${lane.name}</span>
+                <button data-clear-lane="${lane.id}" class="text-[10px] text-studio-muted hover:text-[#E63946] font-mono transition" title="Clear lane">CLR</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button data-mute-lane="${lane.id}" class="px-2 py-1 rounded text-[11px] font-mono font-bold border transition ${ctrl.muted ? 'bg-[#E63946] border-[#E63946] text-white' : 'bg-studio-bg border-studio-border text-slate-300 hover:border-slate-500'}">M</button>
+                <button data-solo-lane="${lane.id}" class="px-2 py-1 rounded text-[11px] font-mono font-bold border transition ${ctrl.solo ? 'bg-[#F59E0B] border-[#F59E0B] text-slate-950' : 'bg-studio-bg border-studio-border text-slate-300 hover:border-slate-500'}">S</button>
+                <input data-vol-lane="${lane.id}" type="range" min="0" max="100" value="${ctrl.volume}" class="studio-slider flex-1 min-w-[60px]" title="Lane Volume" />
+              </div>
+            </div>
+
+            <!-- Dropzone / Clips Area -->
+            <div data-lane-id="${lane.id}"
+                 style="--lane-color: ${lane.color};"
+                 class="lane-dropzone flex-1 min-h-[126px] p-3 flex flex-wrap gap-3 items-stretch transition ${isAudible ? '' : 'opacity-50'}">
+              ${laneClips.length === 0
+                ? `<div class="w-full h-full min-h-[100px] border-2 border-dashed border-studio-border rounded-xl flex items-center justify-center text-xs text-studio-muted">
+                     Drop a ${lane.name} loop here
+                   </div>`
+                : laneClips.map(clip => `
+                    <article draggable="true" data-clip-id="${clip.id}"
+                      style="--clip-color: ${lane.color}; --clip-glow: ${lane.glow};"
+                      class="clip-card ${clip.playing ? 'is-playing' : ''} relative w-full sm:w-[270px] rounded-xl bg-studio-bg border border-studio-border p-3 flex flex-col justify-between gap-2.5 transition">
+
+                      <!-- Top Row: Drag handle, Title, Actions -->
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-start gap-2 min-w-0">
+                          <button class="clip-play-btn w-8 h-8 rounded-lg shrink-0 flex items-center justify-center text-white shadow-md transition active:scale-95"
+                                  style="background: ${clip.embedDisabled ? '#475569' : lane.color};"
+                                  data-play-clip="${clip.id}" title="${clip.embedDisabled ? 'Embed disabled' : 'Play / Pause loop'}">
+                            ${clip.playing
+                              ? '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+                              : '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>'
+                            }
+                          </button>
+                          <div class="min-w-0">
+                            <h3 class="text-xs font-bold text-white truncate cursor-grab" title="Drag to move between lanes">${escapeHtml(clip.title)}</h3>
+                            <div class="flex items-center gap-1.5 text-[10px] text-studio-muted mt-0.5">
+                              <span class="truncate max-w-[100px]">${escapeHtml(clip.channel)}</span>
+                              <span class="font-mono px-1 rounded bg-studio-elevated text-slate-300">${clip.bpm} BPM</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="flex items-center gap-1 shrink-0">
+                          <a href="https://www.youtube.com/watch?v=${clip.videoId}" target="_blank" rel="noopener noreferrer"
+                             class="p-1 rounded hover:bg-studio-elevated text-studio-muted hover:text-[#38BDF8] transition" title="Peek original YouTube source">
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+                            </svg>
+                          </a>
+                          <button data-remove-clip="${clip.id}" class="p-1 rounded hover:bg-red-950/60 text-studio-muted hover:text-[#E63946] transition" title="Remove clip">
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                              <path d="M18 6 6 18M6 6l12 12"/>
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Mini Waveform or Embed Warning -->
+                      ${clip.embedDisabled
+                        ? `<div class="px-2 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300">
+                             Embed disabled by creator — skipped in Master Play
+                           </div>`
+                        : `<div class="h-7 px-2 rounded-lg bg-studio-panel border border-studio-border flex items-end justify-between gap-1 overflow-hidden">
+                             ${buildWaveformBars(lane.color)}
+                           </div>`
+                      }
+
+                      <!-- Inline Controls: Start, End, Speed, Loop, Volume -->
+                      <div class="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
+                        <label class="flex flex-col text-studio-muted">
+                          <span>START</span>
+                          <input data-start-clip="${clip.id}" type="number" min="0" value="${clip.startSec}" class="mt-0.5 px-1.5 py-0.5 rounded bg-studio-panel border border-studio-border text-slate-100 outline-none" />
+                        </label>
+                        <label class="flex flex-col text-studio-muted">
+                          <span>END</span>
+                          <input data-end-clip="${clip.id}" type="number" min="0" value="${clip.endSec}" class="mt-0.5 px-1.5 py-0.5 rounded bg-studio-panel border border-studio-border text-slate-100 outline-none" />
+                        </label>
+                        <label class="flex flex-col text-studio-muted">
+                          <span>SPEED</span>
+                          <select data-speed-clip="${clip.id}" class="mt-0.5 px-1 py-0.5 rounded bg-studio-panel border border-studio-border text-slate-100 outline-none">
+                            ${[0.5, 0.75, 1, 1.25, 1.5].map(s => `<option value="${s}" ${Number(clip.speed) === s ? 'selected' : ''}>${s}x</option>`).join('')}
+                          </select>
+                        </label>
+                        <div class="flex flex-col justify-end">
+                          <button data-loop-clip="${clip.id}" class="py-0.5 px-1 rounded border text-[10px] font-bold transition ${clip.loop ? 'bg-slate-100 text-slate-950 border-white' : 'bg-studio-panel text-studio-muted border-studio-border'}">
+                            LOOP
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Clip Volume Slider -->
+                      <div class="flex items-center gap-2">
+                        <span class="text-[9px] font-mono text-studio-muted">VOL</span>
+                        <input data-vol-clip="${clip.id}" type="range" min="0" max="100" value="${clip.volume}" class="studio-slider flex-1" />
+                        <span class="text-[10px] font-mono text-slate-300 w-7 text-right">${clip.volume}%</span>
+                      </div>
+                    </article>
+                  `).join('')
+              }
+            </div>
+          </section>
+        `;
+      }).join('');
+
+      attachTrackEventListeners();
+    }
+
+    function attachTrackEventListeners() {
+      // Lane controls
+      document.querySelectorAll('[data-mute-lane]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.muteLane;
+          state.laneControls[id].muted = !state.laneControls[id].muted;
+          syncAllVolumes();
+          renderTracks();
+        };
+      });
+      document.querySelectorAll('[data-solo-lane]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.soloLane;
+          state.laneControls[id].solo = !state.laneControls[id].solo;
+          syncAllVolumes();
+          renderTracks();
+        };
+      });
+      document.querySelectorAll('[data-vol-lane]').forEach(slider => {
+        slider.oninput = () => {
+          state.laneControls[slider.dataset.volLane].volume = Number(slider.value);
+          syncAllVolumes();
+        };
+      });
+      document.querySelectorAll('[data-clear-lane]').forEach(btn => {
+        btn.onclick = () => {
+          const laneId = btn.dataset.clearLane;
+          const toRemove = state.clips.filter(c => c.laneId === laneId).map(c => c.id);
+          toRemove.forEach(id => removeClip(id));
+        };
+      });
+
+      // Drag-and-drop dropzones
+      document.querySelectorAll('.lane-dropzone').forEach(zone => {
+        zone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          zone.classList.add('drag-over');
+        });
+        zone.addEventListener('dragleave', () => {
+          zone.classList.remove('drag-over');
+        });
+        zone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          zone.classList.remove('drag-over');
+          const targetLane = zone.dataset.laneId;
+          let payload = draggedPayload;
+          if (!payload) {
+            try { payload = JSON.parse(e.dataTransfer.getData('text/plain')); } catch (err) {}
+          }
+          if (!payload) return;
+
+          if (payload.source === 'library') {
+            addClipToLane(payload.data, targetLane);
+          } else if (payload.source === 'clip') {
+            const clip = state.clips.find(c => c.id === payload.clipId);
+            if (clip && clip.laneId !== targetLane) {
+              clip.laneId = targetLane;
+              syncAllVolumes();
+              renderTracks();
+            }
+          }
+          draggedPayload = null;
+        });
+      });
+
+      // Clip dragging
+      document.querySelectorAll('.clip-card').forEach(card => {
+        card.addEventListener('dragstart', (e) => {
+          draggedPayload = { source: 'clip', clipId: card.dataset.clipId };
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', JSON.stringify(draggedPayload));
+        });
+      });
+
+      // Clip controls
+      document.querySelectorAll('[data-play-clip]').forEach(btn => {
+        btn.onclick = () => toggleClipPlay(btn.dataset.playClip);
+      });
+      document.querySelectorAll('[data-remove-clip]').forEach(btn => {
+        btn.onclick = () => removeClip(btn.dataset.removeClip);
+      });
+      document.querySelectorAll('[data-start-clip]').forEach(inp => {
+        inp.onchange = () => {
+          const clip = state.clips.find(c => c.id === inp.dataset.startClip);
+          if (clip) clip.startSec = Math.max(0, Number(inp.value) || 0);
+        };
+      });
+      document.querySelectorAll('[data-end-clip]').forEach(inp => {
+        inp.onchange = () => {
+          const clip = state.clips.find(c => c.id === inp.dataset.endClip);
+          if (clip) clip.endSec = Math.max(0, Number(inp.value) || 0);
+        };
+      });
+      document.querySelectorAll('[data-speed-clip]').forEach(sel => {
+        sel.onchange = () => {
+          const clip = state.clips.find(c => c.id === sel.dataset.speedClip);
+          if (!clip) return;
+          clip.speed = Number(sel.value);
+          const p = state.players[clip.id];
+          if (p && typeof p.setPlaybackRate === 'function') {
+            try { p.setPlaybackRate(clip.speed); } catch (e) {}
+          }
+        };
+      });
+      document.querySelectorAll('[data-loop-clip]').forEach(btn => {
+        btn.onclick = () => {
+          const clip = state.clips.find(c => c.id === btn.dataset.loopClip);
+          if (!clip) return;
+          clip.loop = !clip.loop;
+          renderTracks();
+        };
+      });
+      document.querySelectorAll('[data-vol-clip]').forEach(slider => {
+        slider.oninput = () => {
+          const clip = state.clips.find(c => c.id === slider.dataset.volClip);
+          if (!clip) return;
+          clip.volume = Number(slider.value);
+          slider.nextElementSibling.textContent = `${clip.volume}%`;
+          syncAllVolumes();
+        };
+      });
+    }
+
+    /* =====================================================================
+       SAVE / LOAD (localStorage)
+       ===================================================================== */
+    function saveProject() {
+      const payload = {
+        bpm: state.bpm,
+        masterVolume: state.masterVolume,
+        laneControls: state.laneControls,
+        library: state.library,
+        clips: state.clips.map(({ playing, embedDisabled, ...rest }) => rest),
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        showToast('Project saved to browser storage.', 'success');
+      } catch (e) {
+        showToast('Could not save project.', 'error');
+      }
+    }
+
+    function loadProject() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          showToast('No saved project found.', 'info');
+          return;
+        }
+        const data = JSON.parse(raw);
+        masterStopAll();
+        state.clips.forEach(c => {
+          if (state.players[c.id] && state.players[c.id].destroy) {
+            try { state.players[c.id].destroy(); } catch (e) {}
+          }
+        });
+        state.players = {};
+        state.bpm = data.bpm || 120;
+        state.masterVolume = data.masterVolume ?? 85;
+        state.laneControls = data.laneControls || state.laneControls;
+        state.library = data.library || DEFAULT_LIBRARY;
+        state.clips = (data.clips || []).map(c => ({ ...c, playing: false, embedDisabled: false }));
+
+        document.getElementById('bpm-slider').value = state.bpm;
+        document.getElementById('bpm-display').textContent = state.bpm;
+        document.getElementById('master-volume').value = state.masterVolume;
+        document.getElementById('master-vol-display').textContent = `${state.masterVolume}%`;
+
+        renderLibrary();
+        renderTracks();
+        if (state.ytReady) state.clips.forEach(c => ensurePlayer(c, false));
+        showToast('Project loaded!', 'success');
+      } catch (e) {
+        showToast('Failed to load project.', 'error');
+      }
+    }
+
+    /* =====================================================================
+       INITIALIZATION & GLOBAL CONTROLS
+       ===================================================================== */
+    function init() {
+      // Master buttons
+      document.getElementById('btn-master-play').onclick = masterPlayAll;
+      document.getElementById('btn-master-stop').onclick = masterStopAll;
+      document.getElementById('btn-metronome').onclick = toggleMetronome;
+      document.getElementById('btn-save').onclick = saveProject;
+      document.getElementById('btn-load').onclick = loadProject;
+      document.getElementById('btn-clear-grid').onclick = () => {
+        masterStopAll();
+        [...state.clips].forEach(c => removeClip(c.id));
+        showToast('Timeline cleared.', 'info');
+      };
+
+      // BPM slider
+      document.getElementById('bpm-slider').oninput = (e) => {
+        state.bpm = Number(e.target.value);
+        document.getElementById('bpm-display').textContent = state.bpm;
+        if (state.metronomeOn) restartMetronome();
+      };
+
+      // Master Volume
+      document.getElementById('master-volume').oninput = (e) => {
+        state.masterVolume = Number(e.target.value);
+        document.getElementById('master-vol-display').textContent = `${state.masterVolume}%`;
+        syncAllVolumes();
+      };
+
+      // Library search & tabs
+      document.getElementById('lib-search').oninput = (e) => {
+        state.searchQuery = e.target.value;
+        renderLibrary();
+      };
+      document.querySelectorAll('.cat-tab').forEach(tab => {
+        tab.onclick = () => {
+          state.activeCategory = tab.dataset.cat;
+          document.querySelectorAll('.cat-tab').forEach(t => {
+            t.className = 'cat-tab flex-1 py-1 rounded-md text-[11px] font-semibold text-studio-muted hover:text-white border border-transparent transition';
+          });
+          tab.className = 'cat-tab flex-1 py-1 rounded-md text-[11px] font-semibold bg-studio-elevated text-white border border-studio-border transition';
+          renderLibrary();
+        };
+      });
+
+      // Add custom YouTube loop
+      document.getElementById('add-loop-form').onsubmit = (e) => {
+        e.preventDefault();
+        const urlInput = document.getElementById('new-loop-url');
+        const titleInput = document.getElementById('new-loop-title');
+        const catSelect = document.getElementById('new-loop-cat');
+        const videoId = extractVideoId(urlInput.value);
+        if (!videoId) {
+          showToast('Invalid YouTube URL or 11-character Video ID.', 'error');
+          return;
+        }
+        const newItem = {
+          title: titleInput.value.trim() || `Custom Loop (${videoId})`,
+          channel: 'Custom YouTube',
+          videoId,
+          bpm: state.bpm,
+          category: catSelect.value,
+        };
+        state.library.unshift(newItem);
+        urlInput.value = '';
+        titleInput.value = '';
+        renderLibrary();
+        showToast(`Added "${newItem.title}" to library.`, 'success');
+      };
+
+      // Pre-populate 3 starter clips so the DAW is ready immediately
+      addClipToLane(DEFAULT_LIBRARY[0], 'drums');  // Trap Drum Loop 120 BPM
+      addClipToLane(DEFAULT_LIBRARY[10], 'bass');  // Free 808 Bass Samples
+      addClipToLane(DEFAULT_LIBRARY[5], 'chords'); // Lofi Groove in Dm
+
+      renderLibrary();
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
